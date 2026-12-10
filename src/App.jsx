@@ -174,8 +174,39 @@ function Toggle({ options, value, onChange }) {
 
 const tipStyle = {
   contentStyle: { background: C.card, border: `1px solid ${C.line}`, borderRadius: 3, fontSize: 12 },
-  formatter: (v, n) => [eur(v), n],
+  formatter: (v, n) => [eur(v) + " HT", n],
 };
+
+/* Infobulle de la comparaison N / N-1 : un bloc par exercice, total en
+   tête, activités nulles masquées. */
+function TipCompare({ active, payload, label, years }) {
+  if (!active || !payload || !payload.length) return null;
+  const d = payload[0].payload;
+  const acts = [["Escalade", C.escal], ["Restauration", C.resto], ["Shop", C.shop], ["Autres", C.muted]];
+  return (
+    <div style={{ ...tipStyle.contentStyle, padding: "8px 10px", fontVariantNumeric: "tabular-nums" }}>
+      <div style={{ fontWeight: 600, marginBottom: 6 }}>{label}</div>
+      {years.map((an) => {
+        const lignes = acts.filter(([a]) => d[`${a} ${an}`] > 0.5);
+        if (!lignes.length) return null;
+        const total = lignes.reduce((t, [a]) => t + d[`${a} ${an}`], 0);
+        return (
+          <div key={an} style={{ marginBottom: 6 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 16, fontWeight: 600 }}>
+              <span>{an}</span><span>{eur(total)} HT</span>
+            </div>
+            {lignes.map(([a, c]) => (
+              <div key={a} style={{ display: "flex", justifyContent: "space-between", gap: 16, color: C.muted }}>
+                <span><span style={{ color: c }}>■</span> {a}</span>
+                <span>{eur(d[`${a} ${an}`])}</span>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /*  Vue établissement                                                  */
@@ -210,6 +241,27 @@ function SiteView({ rows, name, accent }) {
     });
   }, [cur, prev, mode]);
 
+  /* Comparaison N / N-1 : toujours en mensuel, indépendamment du bouton
+     Cumulé. Les deux exercices sont décomposés par activité ; « Autres »
+     recueille le résidu quand les trois lignes ne totalisent pas le CA
+     (cas de certains mois 2022-2023 sur BL1). */
+  const compare = useMemo(() => cur.map((r) => {
+    const p = prev.find((x) => x.m === r.m);
+    const ligne = { mois: MOIS[r.m - 1] };
+    for (const [an, d] of [[year - 1, p], [year, r]]) {
+      const trois = d ? (d.escal || 0) + (d.resto || 0) + (d.shop || 0) : 0;
+      ligne[`Escalade ${an}`] = d ? d.escal || 0 : null;
+      ligne[`Restauration ${an}`] = d ? d.resto || 0 : null;
+      ligne[`Shop ${an}`] = d ? d.shop || 0 : null;
+      ligne[`Autres ${an}`] = d ? Math.max(0, d.ca - trois) : null;
+    }
+    return ligne;
+  }), [cur, prev, year]);
+
+  const aAutres = compare.some(
+    (d) => d[`Autres ${year}`] > 1 || d[`Autres ${year - 1}`] > 1
+  );
+
   const tot = cur.reduce((a, r) => ({
     ca: a.ca + r.ca, resto: a.resto + (r.resto || 0), escal: a.escal + (r.escal || 0),
     shop: a.shop + (r.shop || 0), pass: a.pass + (r.pass || 0),
@@ -239,20 +291,20 @@ function SiteView({ rows, name, accent }) {
       </div>
 
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <Kpi label={`CA cumulé ${year}`} value={eur(tot.ca)}
+        <Kpi label={`CA cumulé ${year} HT`} value={eur(tot.ca)}
              sub={evo == null ? `${lastM} mois` : `${pct(evo)} vs ${year - 1} (à fin ${MOIS[lastM-1]})`}
              tone={accent} />
-        <Kpi label="Escalade" value={eur(tot.escal)}
+        <Kpi label="Escalade HT" value={eur(tot.escal)}
              sub={`${group((tot.escal / tot.ca) * 100, 1)} % du CA`} tone={C.escal} />
-        <Kpi label="Restauration" value={eur(tot.resto)}
+        <Kpi label="Restauration HT" value={eur(tot.resto)}
              sub={`${group((tot.resto / tot.ca) * 100, 1)} % du CA`} tone={C.resto} />
-        <Kpi label="Shop" value={eur(tot.shop)}
+        <Kpi label="Shop HT" value={eur(tot.shop)}
              sub={`${group((tot.shop / tot.ca) * 100, 1)} % du CA`} tone={C.shop} />
         <Kpi label="Passages" value={num(tot.pass)}
              sub={cur.length ? `${num(tot.pass / cur.length)} par mois en moyenne` : "—"} tone={C.muted} />
       </div>
 
-      <Panel title="Évolution du CA par activité"
+      <Panel title="Évolution du CA par activité · HT"
              right={<Toggle options={[{ v: "mensuel", l: "Mensuel" }, { v: "cumul", l: "Cumulé" }]}
                             value={mode} onChange={setMode} />}>
         <ResponsiveContainer width="100%" height={300}>
@@ -272,7 +324,7 @@ function SiteView({ rows, name, accent }) {
       </Panel>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(280px,1fr))", gap: 14 }}>
-        <Panel title={`Répartition du CA ${year}`}>
+        <Panel title={`Répartition du CA ${year} · HT`}>
           <ResponsiveContainer width="100%" height={240}>
             <PieChart>
               <Pie data={mix} dataKey="value" nameKey="name" innerRadius={58} outerRadius={90} paddingAngle={2}>
@@ -284,19 +336,32 @@ function SiteView({ rows, name, accent }) {
           </ResponsiveContainer>
         </Panel>
 
-        <Panel title={`Comparaison mensuelle ${year} / ${year - 1}`}>
+        <Panel title={`Comparaison mensuelle ${year} / ${year - 1} · HT`}>
           {prev.length ? (
-            <ResponsiveContainer width="100%" height={240}>
-              <BarChart data={chart.map((d) => ({ mois: d.mois, [String(year)]: d["CA exploitation"],
-                                                  [String(year - 1)]: d.prevCa }))}>
+            <ResponsiveContainer width="100%" height={260}>
+              <BarChart data={compare} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid stroke={C.line} strokeDasharray="2 4" vertical={false} />
                 <XAxis dataKey="mois" tick={{ fontSize: 11, fill: C.muted }} axisLine={{ stroke: C.line }} tickLine={false} />
                 <YAxis tick={{ fontSize: 11, fill: C.muted }} tickFormatter={axisK}
                        axisLine={false} tickLine={false} width={42} />
-                <Tooltip {...tipStyle} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey={String(year - 1)} fill={C.line} />
-                <Bar dataKey={String(year)} fill={accent} />
+                <Tooltip content={<TipCompare years={[year - 1, year]} />} />
+                <Legend wrapperStyle={{ fontSize: 12 }}
+                        payload={[
+                          { value: "Escalade", type: "square", color: C.escal },
+                          { value: "Restauration", type: "square", color: C.resto },
+                          { value: "Shop", type: "square", color: C.shop },
+                          ...(aAutres ? [{ value: "Autres", type: "square", color: C.muted }] : []),
+                        ]} />
+                <Bar dataKey={`Escalade ${year - 1}`} stackId="prec" fill={C.escal} fillOpacity={0.4} />
+                <Bar dataKey={`Restauration ${year - 1}`} stackId="prec" fill={C.resto} fillOpacity={0.4} />
+                <Bar dataKey={`Shop ${year - 1}`} stackId="prec" fill={C.shop} fillOpacity={0.4} />
+                {aAutres && (
+                  <Bar dataKey={`Autres ${year - 1}`} stackId="prec" fill={C.muted} fillOpacity={0.4} />
+                )}
+                <Bar dataKey={`Escalade ${year}`} stackId="cour" fill={C.escal} />
+                <Bar dataKey={`Restauration ${year}`} stackId="cour" fill={C.resto} />
+                <Bar dataKey={`Shop ${year}`} stackId="cour" fill={C.shop} />
+                {aAutres && <Bar dataKey={`Autres ${year}`} stackId="cour" fill={C.muted} />}
               </BarChart>
             </ResponsiveContainer>
           ) : (
@@ -304,17 +369,24 @@ function SiteView({ rows, name, accent }) {
               Première année d'exploitation — pas d'exercice précédent à comparer.
             </div>
           )}
+          {prev.length > 0 && (
+            <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>
+              Chaque mois affiche deux barres, {year - 1} en teintes pâles à gauche et {year} en
+              teintes pleines à droite, toutes deux décomposées par activité.
+              {aAutres && " « Autres » correspond au CA non ventilé entre les trois activités."}
+            </div>
+          )}
         </Panel>
       </div>
 
-      <Panel title={`Détail mensuel ${year}`}>
+      <Panel title={`Détail mensuel ${year} · HT`}>
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12,
                           fontVariantNumeric: "tabular-nums" }}>
             <thead>
               <tr style={{ color: C.muted, textAlign: "right" }}>
                 <th style={{ textAlign: "left", padding: "6px 8px", fontWeight: 500 }}>Mois</th>
-                {["CA exploitation", "Escalade", "Restauration", "Shop", "Passages", "Var. m-1"].map((h) => (
+                {["CA exploitation HT", "Escalade HT", "Restauration HT", "Shop HT", "Passages", "Var. m-1"].map((h) => (
                   <th key={h} style={{ padding: "6px 8px", fontWeight: 500 }}>{h}</th>))}
               </tr>
             </thead>
@@ -443,15 +515,15 @@ function ConsoView({ bl1, bl3 }) {
       </div>
 
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <Kpi label={`CA groupe ${periode}`} value={eur(T.ca)}
+        <Kpi label={`CA groupe ${periode} HT`} value={eur(T.ca)}
              sub={evoY == null
                ? `BL1 ${eur(T.a1)} · BL3 ${eur(T.a3)}`
                : `${pct(evoY)} vs ${year - 1} à fin ${MOIS[lastM - 1]}`} tone={C.ink} />
-        <Kpi label={`Escalade ${periode}`} value={eur(T.escal)}
+        <Kpi label={`Escalade ${periode} HT`} value={eur(T.escal)}
              sub={`${group((T.escal / T.ca) * 100, 1)} % du CA`} tone={C.escal} />
-        <Kpi label={`Restauration ${periode}`} value={eur(T.resto)}
+        <Kpi label={`Restauration ${periode} HT`} value={eur(T.resto)}
              sub={`${group((T.resto / T.ca) * 100, 1)} % du CA`} tone={C.resto} />
-        <Kpi label={`Shop ${periode}`} value={eur(T.shop)}
+        <Kpi label={`Shop ${periode} HT`} value={eur(T.shop)}
              sub={`${group((T.shop / T.ca) * 100, 1)} % du CA`} tone={C.shop} />
         <Kpi label={`Passages ${periode}`} value={num(T.pass)}
              sub={T.pass
@@ -459,21 +531,21 @@ function ConsoView({ bl1, bl3 }) {
                : "—"} tone={C.muted} />
       </div>
 
-      <Panel title={`Dernier mois clôturé · ${last.mois}`}>
+      <Panel title={`Dernier mois clôturé · ${last.mois} · HT`}>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          <Kpi label="CA groupe du mois" value={eur(last.ca)}
+          <Kpi label="CA groupe du mois HT" value={eur(last.ca)}
                sub={prevMonth ? `${pct(last.ca / prevMonth.ca - 1)} vs ${prevMonth.mois}` :
                     `BL1 ${eur(last.a1)} · BL3 ${eur(last.a3)}`} tone={C.ink} />
-          <Kpi label="Escalade" value={eur(last.escal)}
+          <Kpi label="Escalade HT" value={eur(last.escal)}
                sub={`BL1 ${eur(last.e1)} · BL3 ${eur(last.e3)}`} tone={C.escal} />
-          <Kpi label="Restauration" value={eur(last.resto)}
+          <Kpi label="Restauration HT" value={eur(last.resto)}
                sub={`BL1 ${eur(last.r1)} · BL3 ${eur(last.r3)}`} tone={C.resto} />
-          <Kpi label="Shop" value={eur(last.shop)}
+          <Kpi label="Shop HT" value={eur(last.shop)}
                sub={`BL1 ${eur(last.s1)} · BL3 ${eur(last.s3)}`} tone={C.shop} />
         </div>
       </Panel>
 
-      <Panel title="CA du groupe par activité"
+      <Panel title="CA du groupe par activité · HT"
              right={<Toggle options={[{ v: "mensuel", l: "Mensuel" }, { v: "cumul", l: "Cumulé" }]}
                             value={mode} onChange={setMode} />}>
         <ResponsiveContainer width="100%" height={310}>
@@ -493,7 +565,7 @@ function ConsoView({ bl1, bl3 }) {
       </Panel>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(280px,1fr))", gap: 14 }}>
-        <Panel title="CA mensuel par établissement">
+        <Panel title="CA mensuel par établissement · HT">
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={chart}>
               <CartesianGrid stroke={C.line} strokeDasharray="2 4" vertical={false} />
@@ -508,7 +580,7 @@ function ConsoView({ bl1, bl3 }) {
           </ResponsiveContainer>
         </Panel>
 
-        <Panel title="Contribution au CA du groupe">
+        <Panel title="Contribution au CA du groupe · HT">
           <ResponsiveContainer width="100%" height={250}>
             <PieChart>
               <Pie data={donut} dataKey="value" nameKey="name" innerRadius={60} outerRadius={92} paddingAngle={2}>
@@ -521,7 +593,7 @@ function ConsoView({ bl1, bl3 }) {
         </Panel>
       </div>
 
-      <Panel title="Récapitulatif du CA par mois">
+      <Panel title="Récapitulatif du CA par mois · HT">
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5,
                           fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
@@ -583,7 +655,7 @@ function ConsoView({ bl1, bl3 }) {
           </table>
         </div>
         <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>
-          Montants en euros. Période démarrant à l'ouverture de BL3 en juillet 2025.
+          Montants en euros hors taxes. Période démarrant à l'ouverture de BL3 en juillet 2025.
         </div>
       </Panel>
 
@@ -688,6 +760,9 @@ export default function App() {
             <div style={{ fontSize: 13, color: C.muted, marginTop: 3 }}>
               Boulder Line · dernier mois clôturé : {MOIS[last.m - 1]} {last.y}
             </div>
+            <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>
+              Tous les montants sont exprimés hors taxes (HT).
+            </div>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <div style={{ fontSize: 12, color: src.etat === "secours" ? C.resto : C.muted,
@@ -726,6 +801,7 @@ export default function App() {
 
         <footer style={{ fontSize: 11, color: C.muted, marginTop: 20, paddingTop: 12,
                          borderTop: `1px solid ${C.line}` }}>
+          Tous les montants de ce tableau de bord sont hors taxes (HT).
           Source : fichiers Google Sheets BL1_Suivi CA et BL3_Suivi CA, relus à chaque chargement.
           Les mois dont le CA n'est pas encore saisi sont exclus automatiquement.
         </footer>
