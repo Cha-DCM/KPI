@@ -48,11 +48,34 @@ export default async function handler(req, res) {
       throw new Error("Aucune ligne exploitable dans les onglets publiés.");
     }
 
+    const alertes = [trous(bl1, "BL1"), trous(bl3, "BL3")].filter(Boolean);
+
     res.setHeader("Cache-Control", "s-maxage=900, stale-while-revalidate=86400");
-    return res.status(200).json({ generated: new Date().toISOString(), bl1, bl3 });
+    return res.status(200).json({ generated: new Date().toISOString(), bl1, bl3, alertes });
   } catch (err) {
     return res.status(502).json({ error: String(err?.message ?? err) });
   }
+}
+
+const MOIS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
+                 "août", "septembre", "octobre", "novembre", "décembre"];
+
+/** Signale les mois absents entre le premier et le dernier mois lus. Un mois
+ *  sans CA n'apparaît pas dans la feuille ; un trou au milieu de la série
+ *  trahit en revanche une ligne illisible. */
+function trous(lignes, nom) {
+  if (lignes.length < 2) return null;
+  const presents = new Set(lignes.map((l) => l.y * 12 + l.m - 1));
+  const manquants = [];
+  const a = lignes[0].y * 12 + lignes[0].m - 1;
+  const b = lignes[lignes.length - 1].y * 12 + lignes[lignes.length - 1].m - 1;
+  for (let k = a; k <= b; k++) if (!presents.has(k)) manquants.push(k);
+  if (!manquants.length) return null;
+  const nomMois = (k) => `${MOIS_FR[k % 12]} ${Math.floor(k / 12)}`;
+  return manquants.length === 1
+    ? `${nom} : ${nomMois(manquants[0])} est absent des données lues.`
+    : `${nom} : ${manquants.length} mois absents des données lues, ` +
+      `de ${nomMois(manquants[0])} à ${nomMois(manquants[manquants.length - 1])}.`;
 }
 
 async function charger(url, nom) {
@@ -113,36 +136,49 @@ function extraire(grille, nom) {
 }
 
 /**
- * Découpe un CSV en respectant les guillemets : un champ entre guillemets peut
- * contenir des virgules, des retours à la ligne et des guillemets doublés.
+ * Découpe un CSV ligne par ligne, de façon tolérante.
+ *
+ * Chaque ligne du fichier est lue séparément : un guillemet orphelin dans une
+ * cellule (note, commentaire, saisie accidentelle) ne peut abîmer que la fin
+ * de sa propre ligne, jamais les lignes suivantes. Avec un découpage strict,
+ * un seul guillemet de ce type faisait disparaître des dizaines de mois.
+ *
+ * Dans une ligne : un guillemet n'ouvre un champ que s'il est en tête de
+ * champ, et ne le ferme que s'il est suivi d'une virgule ou de la fin de
+ * ligne. Les guillemets doublés ("") valent un guillemet littéral.
  */
 function parseCSV(texte) {
+  const lignes = texte.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
   const grille = [];
-  let ligne = [];
-  let champ = "";
-  let dansGuillemets = false;
-
-  const t = texte.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-
-  for (let i = 0; i < t.length; i++) {
-    const c = t[i];
-
-    if (dansGuillemets) {
-      if (c === '"') {
-        if (t[i + 1] === '"') { champ += '"'; i++; }
-        else dansGuillemets = false;
-      } else champ += c;
-      continue;
-    }
-
-    if (c === '"') dansGuillemets = true;
-    else if (c === ",") { ligne.push(champ); champ = ""; }
-    else if (c === "\n") { ligne.push(champ); grille.push(ligne); ligne = []; champ = ""; }
-    else champ += c;
+  for (const ligne of lignes) {
+    if (ligne === "") continue;
+    grille.push(decouperLigne(ligne));
   }
-
-  if (champ !== "" || ligne.length) { ligne.push(champ); grille.push(ligne); }
   return grille;
+}
+
+function decouperLigne(l) {
+  const champs = [];
+  let i = 0;
+  while (i <= l.length) {
+    let champ = "";
+    if (l[i] === '"') {
+      i++;
+      while (i < l.length) {
+        if (l[i] === '"') {
+          if (l[i + 1] === '"') { champ += '"'; i += 2; continue; }
+          if (i + 1 === l.length || l[i + 1] === ",") { i++; break; }
+        }
+        champ += l[i++];
+      }
+      while (i < l.length && l[i] !== ",") champ += l[i++];
+    } else {
+      while (i < l.length && l[i] !== ",") champ += l[i++];
+    }
+    champs.push(champ);
+    i++;                                       // saute la virgule
+  }
+  return champs;
 }
 
 /** Accepte « 2026-08 », « 08/2026 », « 01/08/2026 » et « 2026-08-01 ». */

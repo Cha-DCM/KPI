@@ -730,7 +730,7 @@ export default function App() {
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || `Erreur ${r.status}`);
       setData({ bl1: j.bl1, bl3: j.bl3 });
-      setSrc({ etat: "sheets", le: dateFR(j.generated) });
+      setSrc({ etat: "sheets", le: dateFR(j.generated), alertes: j.alertes || [] });
     } catch (e) {
       setData(RAW);
       setSrc({ etat: "secours", msg: String(e.message || e) });
@@ -771,6 +771,9 @@ export default function App() {
               {src.etat === "sheets" && (
                 <>Données lues dans Google Sheets<br />{src.le ? "Le " + src.le : ""}</>
               )}
+              {src.etat === "sheets" && src.alertes && src.alertes.map((a) => (
+                <div key={a} style={{ color: C.resto, marginTop: 4 }}>{a}</div>
+              ))}
               {src.etat === "secours" && (
                 <>Sheets injoignable, affichage de l'instantané d'août 2026<br />{src.msg}</>
               )}
